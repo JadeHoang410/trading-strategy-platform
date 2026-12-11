@@ -1,0 +1,28 @@
+{
+  "start": "2023-01-03",
+  "end": "2026-11-30",
+  "total_return": -0.19942453140435656,
+  "cagr": -0.05534075284360351,
+  "sharpe": -0.5219159561460669,
+  "max_drawdown": -0.28941552752291455,
+  "spy_total_return": 1.0177737472133739,
+  "spy_cagr": 0.1968345162151337,
+  "spy_sharpe": 1.2507253383818786,
+  "spy_max_drawdown": -0.18755220835437236,
+  "trades": 81,
+  "win_rate": 0.38271604938271603,
+  "avg_trade_net": -0.025093889216577275,
+  "median_trade_net": -0.042207863832732895,
+  "avg_trade_gross": -0.019308089169832614,
+  "avg_trade_t_stat": -0.9698218734521997,
+  "avg_trade_p_value": 0.3350583306693432,
+  "best_trade": 1.4075627080721902,
+  "worst_trade": -0.5826876594281127,
+  "costs_share_of_gross_profit": 0.013973428484364909,
+  "stopped_trading_exits": 0,
+  "survivorship": {
+    "ipos_in_scope": 313,
+    "ipos_without_prices": 31,
+    "share_unseen": 0.09904153354632587
+  }
+}

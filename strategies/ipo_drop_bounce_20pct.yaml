@@ -1,0 +1,30 @@
+# Hypothesis: recent IPOs bounce after a sharp one-day fall.
+name: ipo_drop_bounce_20pct
+description: Best development-period variant (picked after 30 tries) - buy after a 20%+ one-day fall, hold 5 days.
+universe: ipo
+universe_filters:            # applied once per stock
+  - deal_size_musd >= 50     # skip micro-cap IPOs
+  - ipo_price >= 5
+filters:                     # all must be true at the close; buy at the next open
+  - trading_days_since_ipo >= 5      # skip the first week of price discovery
+  - days_since_ipo <= 365
+  - ret_1d <= -0.20
+  - close >= 3
+  - dollar_volume_20d >= 2e6         # enough liquidity to trade
+rank_by: ret_1d              # if more signals than room: biggest fall first
+rank_ascending: true
+exit:
+  hold_days: 5               # buy at open of day 1, sell at close of day 5
+  stop_loss: null            # e.g. -0.15
+  take_profit: null
+sizing:
+  per_position: 0.10         # 10% of portfolio value per trade
+  max_positions: 10
+costs:
+  commission_per_share: 0.005  # IBKR Pro fixed
+  min_commission: 1.0
+  slippage_bps: 25             # IPO stocks: wider spreads than large caps
+capital: 100000
+periods:
+  development: [2016-01-01, 2022-12-31]   # design and tune here
+  holdout: [2023-01-01, 2026-11-30]       # look once, at the end

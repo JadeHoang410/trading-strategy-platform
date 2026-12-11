@@ -1,0 +1,28 @@
+{
+  "start": "2016-01-04",
+  "end": "2022-12-30",
+  "total_return": -0.35492509117817406,
+  "cagr": -0.060815696387832574,
+  "sharpe": 0.002469752550039663,
+  "max_drawdown": -0.7613915545271446,
+  "spy_total_return": 1.157727212334425,
+  "spy_cagr": 0.11635571552889101,
+  "spy_sharpe": 0.673951532330404,
+  "spy_max_drawdown": -0.33717265401236196,
+  "trades": 1055,
+  "win_rate": 0.4255924170616114,
+  "avg_trade_net": 0.004556371532301946,
+  "median_trade_net": -0.022256775281162433,
+  "avg_trade_gross": 0.010240702476094935,
+  "avg_trade_t_stat": 0.27699155895986394,
+  "avg_trade_p_value": 0.7818408995878865,
+  "best_trade": 16.719867108245182,
+  "worst_trade": -0.8048841948987561,
+  "costs_share_of_gross_profit": 0.011140878433825547,
+  "stopped_trading_exits": 0,
+  "survivorship": {
+    "ipos_in_scope": 1185,
+    "ipos_without_prices": 602,
+    "share_unseen": 0.5080168776371308
+  }
+}
