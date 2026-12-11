@@ -2,6 +2,8 @@
 
 A platform for turning a trading idea into rules, backtesting it honestly, and only then trading it through Trading 212 (or Interactive Brokers). Strategies are short YAML files: change the formula or filters and re-run, with no code changes. The same engine will drive paper trading and then live trading.
 
+> **Disclaimer:** a personal research and portfolio project, not investment advice. Backtests are not a guarantee of future results; the example strategy failed its own test. Use paper trading before risking real money.
+
 **First hypothesis tested: "Buy a new US IPO after a 10% one-day fall, hold 5 days." Rejected.**
 
 | | Development years (2016-2022) | Holdout years (2023-2026), looked at once |
