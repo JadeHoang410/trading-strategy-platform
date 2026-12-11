@@ -101,3 +101,40 @@ def test_stale_data_sends_no_orders(setup):
         run_once(cfg, broker, submit=True, today=DATES[5] + pd.Timedelta(days=10),
                  feats_override=(f[f.date <= DATES[5]], list(DATES[:6])))
     assert broker.orders == []
+
+
+class StopAfterFillBroker(FakeBroker):
+    """Like Trading 212: stop-losses can only be placed once the shares are held."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.stops = []
+
+    def place_stop(self, ticker, shares, stop_price):
+        assert self.positions().get(ticker, {}).get("shares", 0) >= shares, "no shares yet"
+        self.stops.append((ticker, shares, stop_price))
+        return 99
+
+
+def test_stop_placed_on_run_after_fill(setup, tmp_path):
+    cfg, _, f = setup
+    sf = tmp_path / "stop.yaml"
+    sf.write_text(yaml.safe_dump({**STRAT, "exit": {"hold_days": 3, "at": "next_open", "stop_loss": -0.15}}))
+    cfg["strategies"] = [{"file": str(sf)}]
+    b = StopAfterFillBroker(100_000)
+    day(cfg, b, f, 5)
+    assert b.stops == []                                  # not yet: buy still queued
+    b.fill_at_open({"IPOX": 44.5})
+    day(cfg, b, f, 6)
+    assert b.stops and b.stops[0][0] == "IPOX" and b.stops[0][2] == pytest.approx(42 * 0.85)
+
+
+def test_broker_error_logged_not_fatal(setup):
+    cfg, _, f = setup
+
+    class Failing(FakeBroker):
+        def place(self, *a, **k):
+            raise RuntimeError("market closed for this stock")
+    s = day(cfg, Failing(100_000), f, 5)
+    assert s["buys"] == [] and "broker error" in s["rejected"][0]["reason"]
+    orders = pd.read_sql("select status from orders", ledger(Path(cfg["ledger"])))
+    assert orders.status.tolist() == ["failed"]

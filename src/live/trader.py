@@ -33,7 +33,7 @@ LIVE = ROOT / "live"
 SCHEMA = """
 create table if not exists runs (run_time text, mode text, account_id text, net_liq real, status text, notes text);
 create table if not exists lots (id integer primary key, strategy text, ticker text, signal_date text, entry_date text,
-    shares integer, ref_price real, entry_price real, stop_price real, status text, exit_signal_date text,
+    shares integer, ref_price real, entry_price real, stop_price real, stop_order_id text, status text, exit_signal_date text,
     exit_date text, exit_price real, exit_reason text);
 create table if not exists orders (run_time text, strategy text, ticker text, side text, shares integer, ref_price real,
     stop_price real, status text, reason text, broker_order_id integer);
@@ -149,19 +149,34 @@ def run_once(cfg, broker, submit=False, today=None, feats_override=None):
             last = check_fresh(trading_days, today)
             reconcile(con, positions, trading_days, feats)
 
+            # stop-losses for newly filled buys, on brokers that need shares in hand first (Trading 212)
+            if submit and hasattr(broker, "place_stop"):
+                need = pd.read_sql("select * from lots where strategy=? and status='open' and stop_price is not null "
+                                   "and stop_order_id is null", con, params=(strategy["name"],))
+                for lot in need.itertuples():
+                    try:
+                        sid = broker.place_stop(lot.ticker, lot.shares, lot.stop_price)
+                        con.execute("update lots set stop_order_id=? where id=?", (str(sid), lot.id))
+                    except Exception as e:  # noqa: BLE001
+                        summary.setdefault("warnings", []).append(f"stop for {lot.ticker} not placed: {e}")
+
             # exits
             lots = pd.read_sql("select * from lots where strategy=? and status='open'", con, params=(strategy["name"],))
             for lot in lots.itertuples():
                 if ex.get("hold_days") and trading_days_held(trading_days, lot.entry_date, last) >= ex["hold_days"]:
-                    oid = None
+                    oid, status, note = None, "dry run", "holding period done"
                     if submit:
-                        if hasattr(broker, "cancel_stops"):
-                            broker.cancel_stops(lot.ticker)
-                        oid = broker.place(lot.ticker, "SELL", lot.shares)
-                        con.execute("update lots set status='exit submitted', exit_signal_date=? where id=?",
-                                    (str(last.date()), lot.id))
+                        try:
+                            if hasattr(broker, "cancel_stops"):
+                                broker.cancel_stops(lot.ticker)
+                            oid = broker.place(lot.ticker, "SELL", lot.shares)
+                            status = "submitted"
+                            con.execute("update lots set status='exit submitted', exit_signal_date=? where id=?",
+                                        (str(last.date()), lot.id))
+                        except Exception as e:  # noqa: BLE001  one failed order must not stop the run
+                            status, note = "failed", f"{note}; {e}"
                     con.execute("insert into orders values (?,?,?,?,?,?,?,?,?,?)", (now, strategy["name"], lot.ticker, "SELL",
-                                lot.shares, None, None, "submitted" if submit else "dry run", "holding period done", oid))
+                                lot.shares, None, None, status, note, oid))
                     summary["exits"].append({"ticker": lot.ticker, "shares": lot.shares})
 
             # entries
@@ -178,24 +193,55 @@ def run_once(cfg, broker, submit=False, today=None, feats_override=None):
                       for r in sig.head(room).itertuples()]
             exposure = sum(abs(p["shares"]) * p["avg_cost"] for p in positions.values())
             ok, rejected = approve_buys(limits, wanted, acct["net_liq"], exposure, set(positions))
+            placed, failed = [], []
             for o in ok:
-                oid = broker.place(o["ticker"], "BUY", o["shares"], o["stop_price"]) if submit else None
+                oid, status, note = None, "dry run", ""
                 if submit:
-                    con.execute("insert into lots (strategy,ticker,signal_date,shares,ref_price,stop_price,status) "
-                                "values (?,?,?,?,?,?,'submitted')",
-                                (strategy["name"], o["ticker"], str(last.date()), o["shares"], o["ref_price"], o["stop_price"]))
+                    try:
+                        oid = broker.place(o["ticker"], "BUY", o["shares"], o["stop_price"])
+                        status = "submitted"
+                        stop_id = "attached" if o["stop_price"] and not hasattr(broker, "place_stop") else None
+                        con.execute("insert into lots (strategy,ticker,signal_date,shares,ref_price,stop_price,stop_order_id,status) "
+                                    "values (?,?,?,?,?,?,?,'submitted')", (strategy["name"], o["ticker"], str(last.date()),
+                                                                           o["shares"], o["ref_price"], o["stop_price"], stop_id))
+                    except Exception as e:  # noqa: BLE001
+                        status, note = "failed", str(e)
+                if status != "failed":
+                    placed.append(o)
+                else:
+                    failed.append({**o, "reason": f"broker error: {note}"})
                 con.execute("insert into orders values (?,?,?,?,?,?,?,?,?,?)", (now, strategy["name"], o["ticker"], "BUY",
-                            o["shares"], o["ref_price"], o["stop_price"], "submitted" if submit else "dry run", "", oid))
+                            o["shares"], o["ref_price"], o["stop_price"], status, note, oid))
+            ok = placed
             for o in rejected:
                 con.execute("insert into orders values (?,?,?,?,?,?,?,?,?,?)", (now, strategy["name"], o["ticker"], "BUY",
                             o["shares"], o["ref_price"], o["stop_price"], "rejected", o["reason"], None))
             summary["buys"] += ok
-            summary["rejected"] += rejected
+            summary["rejected"] += rejected + failed   # failed ones are already logged as 'failed' above
         record_run("ok" if submit else "dry run", f"{len(summary['buys'])} buys, {len(summary['exits'])} exits, "
                    f"{len(summary['rejected'])} rejected", acct)
         return summary
     finally:
         broker.disconnect()
+
+
+def load_env(path=ROOT / ".env"):
+    """Read KEY=value lines from .env (never committed) into the environment."""
+    import os
+    if path.exists():
+        for line in path.read_text().splitlines():
+            k, sep, v = line.partition("=")
+            if sep and not k.strip().startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip())
+
+
+def make_broker(cfg):
+    from brokers import IBKRBroker, Trading212Broker
+    load_env()
+    if cfg.get("broker", "trading212") == "trading212":
+        return Trading212Broker(mode=cfg["mode"])
+    c = cfg["connection"]
+    return IBKRBroker(c.get("host", "127.0.0.1"), c["port"], c.get("client_id", 17), cfg["mode"])
 
 
 def main():
@@ -206,9 +252,7 @@ def main():
     cfg = yaml.safe_load(Path(a.config).read_text())
     if cfg["mode"] == "live" and not (LIVE / "LIVE_SIGNOFF.md").exists():
         sys.exit("Live mode needs live/LIVE_SIGNOFF.md (see docs/go_live_checklist.md). Use paper mode.")
-    from brokers import IBKRBroker
-    c = cfg["connection"]
-    broker = IBKRBroker(c.get("host", "127.0.0.1"), c["port"], c.get("client_id", 17), cfg["mode"])
+    broker = make_broker(cfg)
     s = run_once(cfg, broker, submit=a.submit)
     print(yaml.safe_dump(s, sort_keys=False, default_flow_style=False))
 

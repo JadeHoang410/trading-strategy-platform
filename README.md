@@ -1,6 +1,6 @@
 # Strategy lab: test a trading hypothesis before it touches real money
 
-A platform for turning a trading idea into rules, backtesting it honestly, and only then trading it through Interactive Brokers. Strategies are short YAML files: change the formula or filters and re-run, with no code changes. The same engine will drive paper trading and then live trading.
+A platform for turning a trading idea into rules, backtesting it honestly, and only then trading it through Trading 212 (or Interactive Brokers). Strategies are short YAML files: change the formula or filters and re-run, with no code changes. The same engine will drive paper trading and then live trading.
 
 **First hypothesis tested: "Buy a new US IPO after a 10% one-day fall, hold 5 days." Rejected.**
 
@@ -30,7 +30,7 @@ strategies/*.yaml  ──►  features  ──►  signal engine  ──►  bac
  (your hypothesis)    (src/features)    (filters at       (next-open entry,    (development years;
                                          day t close)      costs, exits)        holdout once)
                                                                    │
-                                             later: same signals ──► risk limits ──► IBKR paper ──► IBKR live
+                                             same signals ──► risk limits ──► broker: paper ──► live
 ```
 
 A strategy is a file like this:
@@ -59,7 +59,7 @@ Filters can use any feature in `src/features.py`: returns, gaps, volume ratio, m
 | Risk | What the platform does |
 |---|---|
 | Seeing the future | Signals use data up to day t's close; trades happen at day t+1's open. Tested: changing a future price never changes today's features |
-| Ignoring costs | IBKR Pro fixed commission ($0.005 a share, $1 minimum, 1% cap) plus slippage on both sides |
+| Ignoring costs | Commission (IBKR Pro: $0.005 a share, $1 minimum; Trading 212: none), currency conversion (Trading 212: 0.15% each way) and slippage on both sides |
 | Tuning until something works | Tuning runs on development years only. The holdout runs only on request, and the dashboard logs every look at it |
 | Luck from many tries | The sweep reports how many variants were tried, plus each variant's median trade and its result without the 5 best trades |
 | Missing companies | Counts the IPOs the data cannot see, and warns when more than 20% are missing |
@@ -75,7 +75,7 @@ python src/run.py strategies/ipo_drop_bounce.yaml    # development years
 python src/sweep.py strategies/ipo_drop_bounce.yaml  # 30 variants, development years only
 python src/run.py strategies/ipo_drop_bounce.yaml --holdout   # once, at the end
 streamlit run app.py                                 # dashboard
-python -m pytest tests                               # 20 tests: engine + trading run
+python -m pytest tests                               # 31 tests: engine, trading run, Trading 212 connection
 python src/live/trader.py                            # daily run, dry (add --submit to send orders)
 ```
 
@@ -85,7 +85,7 @@ python src/live/trader.py                            # daily run, dry (add --sub
 |---|---|
 | 1. Strategy files, features, backtester, sweep, holdout | Done |
 | 2. Dashboard: edit a strategy, backtest, holdout log | Done |
-| 3. Paper trading: daily run after the US close → today's signals → risk limits → market-on-open orders to an IBKR paper account (IB Gateway); ledger of every order and fill | Built and tested against a simulated broker; setup on a laptop: [`docs/paper_trading_setup.md`](docs/paper_trading_setup.md) |
+| 3. Paper trading: daily run after the US close → today's signals → risk limits → orders queued for the next open in a Trading 212 Practice account (or IBKR paper); ledger of every order and fill | Built and tested against a simulated broker and a fake Trading 212 server; laptop setup: [`docs/paper_trading_setup.md`](docs/paper_trading_setup.md) |
 | 4. Live, small: blocked in code until a sign-off file exists; checklist with a pre-agreed switch-off rule | [`docs/go_live_checklist.md`](docs/go_live_checklist.md) |
 | More universes | S&P 500 and ETFs (needs a survivorship-free member list) |
 
@@ -94,13 +94,13 @@ python src/live/trader.py                            # daily run, dry (add --sub
 The same strategy files drive a daily trading run (`src/live/trader.py`), scheduled after the US close:
 
 1. **Kill switch check:** a file `live/KILL_SWITCH` stops all orders. The run creates it automatically if the account falls more than 3% between runs.
-2. **Account check:** in paper mode it refuses any account that isn't a paper account (`DU...`). Live mode is blocked until a sign-off file exists.
+2. **Account check:** paper mode only ever talks to the Trading 212 Practice server (or, with IBKR, refuses any account that isn't a `DU...` paper account). Live mode is blocked until a sign-off file exists.
 3. **Reconcile:** works out which of yesterday's orders filled and which positions were sold or stopped out.
 4. **Exits:** positions that have reached their holding period are sold at the next open.
-5. **Entries:** today's signals are sized, then pass risk limits (10% per position, $20,000 per order, 10 orders a day, no stocks under $3, no leverage). They go out as market-on-open orders, with a stop-loss attached if the strategy has one.
+5. **Entries:** today's signals are sized, then pass risk limits (10% per position, $20,000 per order, 10 orders a day, no stocks under $3, no leverage). They go out as market orders queued for the next open. If the strategy has a stop-loss, it is placed as soon as the shares are held. A failed order is logged and never retried automatically, because the Trading 212 API doesn't protect against duplicate orders.
 6. **Record:** every order, rejection and account value goes into `live/ledger.db`.
 
-Live orders can only fill at the open, so backtests of live strategies use `exit.at: next_open` (sell at the open after the holding period) and the live run refuses strategies without it. **20 tests** cover the engine and a full buy → hold → sell cycle against a simulated broker, plus the kill switch, the daily loss limit, risk rejections and stale data.
+Live orders can only fill at the open, so backtests of live strategies use `exit.at: next_open` (sell at the open after the holding period) and the live run refuses strategies without it. **31 tests** cover the engine, a full buy → hold → sell cycle against a simulated broker, the kill switch, the daily loss limit, risk rejections, stale data, broker errors, and the Trading 212 connection against a fake server (practice vs live server, login header, buy and sell signs, stops, no retries).
 
 ## Limits
 
@@ -122,6 +122,6 @@ Live orders can only fill at the open, so backtests of live strategies use `exit
 | `strategies/` | Strategy files |
 | `outputs/<strategy>/` | Trades, equity curve, by-year results, summary, chart |
 | `tests/test_engine.py` | Look-ahead, costs, exits, stop loss, position limits, formula safety |
-| `src/live/` | Daily trading run, risk limits, broker connections (simulated and Interactive Brokers), connection check |
+| `src/live/` | Daily trading run, risk limits, broker connections (simulated, Trading 212, Interactive Brokers), connection check |
 | `live/config.yaml` | Paper or live, port, which strategies, risk limits |
-| `tests/test_trader.py` | Full trading cycle against a simulated broker; kill switch; daily loss limit; stale data |
+| `tests/test_trader.py`, `tests/test_trading212.py` | Full trading cycle against a simulated broker; safety switches; Trading 212 connection against a fake server |

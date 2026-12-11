@@ -38,6 +38,7 @@ class Costs:
     min_commission: float = 1.0
     max_commission_pct: float = 0.01
     slippage_bps: float = 10
+    fx_fee_bps: float = 0                 # currency conversion on each trade, e.g. 15 for Trading 212 GBP -> USD
 
     def commission(self, shares, price):
         return min(max(shares * self.commission_per_share, self.min_commission), self.max_commission_pct * shares * price)
@@ -69,7 +70,7 @@ def run(df, strategy, start, end):
     sz = strategy.get("sizing", {})
     per_pos, max_pos = sz.get("per_position", 0.1), sz.get("max_positions", 10)
     costs = Costs(**strategy.get("costs", {}))
-    slip = costs.slippage_bps / 1e4
+    slip = (costs.slippage_bps + costs.fx_fee_bps) / 1e4
     cash = float(strategy.get("capital", 100_000))
 
     df = df[(df.date >= pd.Timestamp(start) - pd.Timedelta(days=10)) & (df.date <= pd.Timestamp(end))]

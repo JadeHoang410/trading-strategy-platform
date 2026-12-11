@@ -21,10 +21,11 @@ exit:
 sizing:
   per_position: 0.10         # 10% of portfolio value per trade
   max_positions: 10
-costs:
-  commission_per_share: 0.005  # IBKR Pro fixed
-  min_commission: 1.0
-  slippage_bps: 25             # IPO stocks: wider spreads than large caps
+costs:                         # Trading 212: no commission, 0.15% currency conversion each way (GBP account, US stocks)
+  commission_per_share: 0.0
+  min_commission: 0.0
+  slippage_bps: 25
+  fx_fee_bps: 15
 capital: 100000
 periods:
   development: [2016-01-01, 2022-12-31]   # design and tune here

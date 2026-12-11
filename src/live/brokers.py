@@ -104,3 +104,116 @@ class IBKRBroker:
         for t in self.ib.openTrades():
             if t.contract.symbol == ticker and t.order.orderType == "STP":
                 self.ib.cancelOrder(t.order)
+
+
+class Trading212Broker:
+    """Trading 212 public API (beta): Invest and Stocks ISA accounts.
+
+    Paper mode uses the Practice (demo) server; live mode the real one. Keys come from the .env file
+    (T212_API_KEY, T212_API_SECRET) and are created separately for Practice and Real money in the app.
+    - Market orders sent while the market is closed are queued for the next open (same timing as the backtest).
+    - A sell stop needs shares already held, so stop-losses are placed by the next run after a buy fills.
+    - Orders are not idempotent: a failed request is never retried automatically, to avoid duplicate orders.
+    - Values come back in the account currency (e.g. GBP); they are converted to USD for sizing US stocks.
+    """
+    BASE = {"paper": "https://demo.trading212.com/api/v0", "live": "https://live.trading212.com/api/v0"}
+    MIN_GAP = {"/equity/account/summary": 5.1, "/equity/positions": 1.1, "/equity/orders": 5.1,
+               "/equity/orders/market": 1.3, "/equity/orders/stop": 2.1, "/equity/metadata/instruments": 50.5}
+
+    def __init__(self, mode="paper", key=None, secret=None, session=None, fx_rate=None, instruments=None):
+        import base64
+        import os
+        if mode not in self.BASE:
+            raise ValueError("mode must be paper or live")
+        key, secret = key or os.environ.get("T212_API_KEY"), secret or os.environ.get("T212_API_SECRET")
+        if not key or not secret:
+            raise RuntimeError("Set T212_API_KEY and T212_API_SECRET in the .env file (see docs/paper_trading_setup.md)")
+        self.mode, self.base, self.paper = mode, self.BASE[mode], mode == "paper"
+        self.auth = "Basic " + base64.b64encode(f"{key}:{secret}".encode()).decode()
+        self.session, self._fx, self._instruments, self._last = session, fx_rate, instruments, {}
+
+    # --- HTTP with per-endpoint pacing; no automatic retries (orders are not idempotent) ---
+    def _call(self, method, path, body=None):
+        import time
+        import requests
+        key = path if path in self.MIN_GAP else path.rsplit("/", 1)[0]
+        wait = self.MIN_GAP.get(key, 1.0) - (time.time() - self._last.get(key, 0))
+        if wait > 0 and self.session is None:  # real calls respect rate limits; tests pass a fake session
+            time.sleep(wait)
+        s = self.session or requests
+        r = s.request(method, self.base + path, headers={"Authorization": self.auth}, json=body, timeout=30)
+        self._last[key] = time.time()
+        if r.status_code == 429:
+            raise RuntimeError(f"Rate limited on {path}; try again later")
+        if r.status_code >= 400:
+            raise RuntimeError(f"Trading 212 {method} {path} failed: {r.status_code} {getattr(r, 'text', '')[:200]}")
+        return r.json() if getattr(r, "content", b"x") else None
+
+    def connect(self):
+        s = self._call("GET", "/equity/account/summary")
+        self.account_id, self.currency = s.get("id"), s.get("currency", "USD")
+        if self._fx is None:
+            self._fx = 1.0 if self.currency == "USD" else self._usd_rate(self.currency)
+        if self._instruments is None:
+            self._instruments = self._load_instruments()
+        return self
+
+    def disconnect(self):
+        pass
+
+    @staticmethod
+    def _usd_rate(ccy):
+        import yfinance as yf
+        px = yf.download(f"{ccy}USD=X", period="10d", progress=False, auto_adjust=True)["Close"].dropna()
+        return float(px.iloc[-1].iloc[0] if hasattr(px.iloc[-1], "iloc") else px.iloc[-1])
+
+    def _load_instruments(self):
+        """US-listed stock and ETF symbols -> Trading 212 tickers (e.g. AAPL -> AAPL_US_EQ), cached for a day."""
+        import json
+        import time
+        from pathlib import Path
+        cache = Path(__file__).resolve().parents[2] / "live" / "t212_instruments.json"
+        if cache.exists() and time.time() - cache.stat().st_mtime < 86400:
+            return json.loads(cache.read_text())
+        items = self._call("GET", "/equity/metadata/instruments")
+        m = {i["shortName"]: i["ticker"] for i in items
+             if i.get("currencyCode") == "USD" and i.get("type") in ("STOCK", "ETF") and i["ticker"].endswith("_US_EQ")}
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(m))
+        return m
+
+    def account(self):
+        s = self._call("GET", "/equity/account/summary")
+        return {"account_id": s.get("id"), "net_liq": s["totalValue"] * self._fx,
+                "cash": s["cash"]["availableToTrade"] * self._fx, "currency": self.currency}
+
+    def positions(self):
+        out = {}
+        for p in self._call("GET", "/equity/positions"):
+            t = p["instrument"]["ticker"]
+            if t.endswith("_US_EQ") and p.get("quantity"):
+                out[t[:-len("_US_EQ")]] = {"shares": p["quantity"], "avg_cost": p["averagePricePaid"]}
+        return out
+
+    def _ticker(self, symbol):
+        t = self._instruments.get(symbol)
+        if not t:
+            raise KeyError(f"{symbol} is not available on Trading 212")
+        return t
+
+    def place(self, ticker, side, shares, stop_price=None):
+        """Market order; queued for the next open if the market is closed. stop_price is placed later (see class note)."""
+        q = shares if side == "BUY" else -shares
+        o = self._call("POST", "/equity/orders/market", {"ticker": self._ticker(ticker), "quantity": q, "extendedHours": False})
+        return o.get("id")
+
+    def place_stop(self, ticker, shares, stop_price):
+        o = self._call("POST", "/equity/orders/stop", {"ticker": self._ticker(ticker), "quantity": -abs(shares),
+                                                        "stopPrice": round(stop_price, 2), "timeValidity": "GOOD_TILL_CANCEL"})
+        return o.get("id")
+
+    def cancel_stops(self, ticker):
+        t = self._ticker(ticker)
+        for o in self._call("GET", "/equity/orders"):
+            if o.get("instrument", {}).get("ticker", o.get("ticker")) == t and o.get("type") == "STOP":
+                self._call("DELETE", f"/equity/orders/{o['id']}")

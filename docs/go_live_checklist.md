@@ -14,4 +14,4 @@ Live mode stays blocked until `live/LIVE_SIGNOFF.md` exists. Create it only when
 | 8 | Starting amount small enough to lose entirely; risk limits lowered for live (e.g. max order $2,000) | `live/config.yaml` |
 | 9 | Switch-off rule written down in advance, e.g. "stop if live loses more than 10%, or 3 months below the backtest's worst quarter" | This file |
 
-Then in `live/config.yaml`: `mode: live`, port **4001** (IB Gateway live) and your live login in IB Gateway.
+Then in `live/config.yaml` set `mode: live`, and in `.env` replace the Practice key with a key created in your **real-money** Trading 212 account (Invest or Stocks ISA). With Interactive Brokers: port **4001** and your live login in IB Gateway.
