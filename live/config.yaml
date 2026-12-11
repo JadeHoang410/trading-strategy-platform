@@ -1,0 +1,16 @@
+# Daily trading run settings. Start in paper mode; live mode also needs live/LIVE_SIGNOFF.md.
+mode: paper
+connection:
+  host: 127.0.0.1
+  port: 4002          # IB Gateway paper. TWS paper: 7497. (Live: 4001 / 7496)
+  client_id: 17
+strategies:
+  - file: strategies/ipo_drop_bounce_paper.yaml
+    allocation: 1.0   # share of the account this strategy may use
+risk:
+  max_position_pct: 0.10
+  max_gross_exposure_pct: 1.0
+  max_order_value: 20000
+  max_daily_loss_pct: 0.03
+  max_new_orders_per_day: 10
+  min_price: 3.0

@@ -7,3 +7,4 @@ yfinance
 matplotlib
 streamlit
 pytest
+ib_async

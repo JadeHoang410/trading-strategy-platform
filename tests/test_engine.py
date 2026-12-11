@@ -98,3 +98,12 @@ def test_unsafe_or_unknown_formulas_rejected(bad):
 
 def test_scientific_notation_allowed():
     assert check_expr("dollar_volume_20d >= 2e6", ["dollar_volume_20d"])
+
+
+def test_exit_at_next_open_matches_live_timing():
+    c = closes_with_drop()
+    opens = [x + 0.5 for x in c]
+    s = {**STRAT, "exit": {"hold_days": 3, "at": "next_open"}}
+    trades, _ = run(add_features(make(c, opens=opens)), s, DATES[0], DATES[-1])
+    t = trades.iloc[0]
+    assert t.exit_date == DATES[14] and t.exit_price == pytest.approx(90.5)   # open of the day after day 3

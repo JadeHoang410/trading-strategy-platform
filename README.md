@@ -75,7 +75,8 @@ python src/run.py strategies/ipo_drop_bounce.yaml    # development years
 python src/sweep.py strategies/ipo_drop_bounce.yaml  # 30 variants, development years only
 python src/run.py strategies/ipo_drop_bounce.yaml --holdout   # once, at the end
 streamlit run app.py                                 # dashboard
-python -m pytest tests                               # 12 engine tests
+python -m pytest tests                               # 20 tests: engine + trading run
+python src/live/trader.py                            # daily run, dry (add --submit to send orders)
 ```
 
 ## Roadmap
@@ -84,9 +85,22 @@ python -m pytest tests                               # 12 engine tests
 |---|---|
 | 1. Strategy files, features, backtester, sweep, holdout | Done |
 | 2. Dashboard: edit a strategy, backtest, holdout log | Done |
-| 3. Paper trading: today's signals → risk limits (max position, max daily loss, kill switch) → orders to an IBKR paper account via TWS / IB Gateway on a schedule | Next |
-| 4. Live, small: switch a strategy from paper to live after a sign-off checklist; monthly live-vs-backtest review with a pre-agreed switch-off rule | After 1-3 months of paper results |
+| 3. Paper trading: daily run after the US close → today's signals → risk limits → market-on-open orders to an IBKR paper account (IB Gateway); ledger of every order and fill | Built and tested against a simulated broker; setup on a laptop: [`docs/paper_trading_setup.md`](docs/paper_trading_setup.md) |
+| 4. Live, small: blocked in code until a sign-off file exists; checklist with a pre-agreed switch-off rule | [`docs/go_live_checklist.md`](docs/go_live_checklist.md) |
 | More universes | S&P 500 and ETFs (needs a survivorship-free member list) |
+
+## Paper and live trading (phase 3)
+
+The same strategy files drive a daily trading run (`src/live/trader.py`), scheduled after the US close:
+
+1. **Kill switch check:** a file `live/KILL_SWITCH` stops all orders. The run creates it automatically if the account falls more than 3% between runs.
+2. **Account check:** in paper mode it refuses any account that isn't a paper account (`DU...`). Live mode is blocked until a sign-off file exists.
+3. **Reconcile:** works out which of yesterday's orders filled and which positions were sold or stopped out.
+4. **Exits:** positions that have reached their holding period are sold at the next open.
+5. **Entries:** today's signals are sized, then pass risk limits (10% per position, $20,000 per order, 10 orders a day, no stocks under $3, no leverage). They go out as market-on-open orders, with a stop-loss attached if the strategy has one.
+6. **Record:** every order, rejection and account value goes into `live/ledger.db`.
+
+Live orders can only fill at the open, so backtests of live strategies use `exit.at: next_open` (sell at the open after the holding period) and the live run refuses strategies without it. **20 tests** cover the engine and a full buy → hold → sell cycle against a simulated broker, plus the kill switch, the daily loss limit, risk rejections and stale data.
 
 ## Limits
 
@@ -108,3 +122,6 @@ python -m pytest tests                               # 12 engine tests
 | `strategies/` | Strategy files |
 | `outputs/<strategy>/` | Trades, equity curve, by-year results, summary, chart |
 | `tests/test_engine.py` | Look-ahead, costs, exits, stop loss, position limits, formula safety |
+| `src/live/` | Daily trading run, risk limits, broker connections (simulated and Interactive Brokers), connection check |
+| `live/config.yaml` | Paper or live, port, which strategies, risk limits |
+| `tests/test_trader.py` | Full trading cycle against a simulated broker; kill switch; daily loss limit; stale data |

@@ -2,3 +2,6 @@ data/raw/
 __pycache__/
 .pytest_cache/
 .env
+live/ledger.db
+live/KILL_SWITCH
+live/run_log.txt

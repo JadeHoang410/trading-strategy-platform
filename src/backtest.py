@@ -63,6 +63,9 @@ def run(df, strategy, start, end):
     """df: features table (all tickers). strategy: dict from YAML. Returns (trades DataFrame, daily equity Series)."""
     ex = strategy.get("exit", {})
     hold, stop, take = ex.get("hold_days"), ex.get("stop_loss"), ex.get("take_profit")
+    exit_at = ex.get("at", "close")  # "close": sell at the close of the last day; "next_open": at the next open (as live)
+    if exit_at not in ("close", "next_open"):
+        raise ValueError("exit.at must be 'close' or 'next_open'")
     sz = strategy.get("sizing", {})
     per_pos, max_pos = sz.get("per_position", 0.1), sz.get("max_positions", 10)
     costs = Costs(**strategy.get("costs", {}))
@@ -101,13 +104,18 @@ def run(df, strategy, start, end):
             if tk not in bar.index:
                 continue
             row = bar.loc[tk]
-            t.days_held += 1
             exit_px, reason = None, ""
-            if stop is not None and row.low <= t.entry_price * (1 + stop):
+            if exit_at == "next_open" and hold is not None and t.days_held >= hold:
+                exit_px, reason = row.open, "time"   # live trading: sell order queued after the close, filled at the open
+            else:
+                t.days_held += 1
+            if exit_px is not None:
+                pass
+            elif stop is not None and row.low <= t.entry_price * (1 + stop):
                 exit_px, reason = min(row.open, t.entry_price * (1 + stop)), "stop loss"
             elif take is not None and row.high >= t.entry_price * (1 + take):
                 exit_px, reason = max(row.open, t.entry_price * (1 + take)), "take profit"
-            elif hold is not None and t.days_held >= hold:
+            elif exit_at == "close" and hold is not None and t.days_held >= hold:
                 exit_px, reason = row.close, "time"
             if exit_px is not None:
                 exit_px *= (1 - slip)
