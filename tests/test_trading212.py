@@ -101,3 +101,34 @@ def test_missing_keys_explained(monkeypatch):
     monkeypatch.delenv("T212_API_SECRET", raising=False)
     with pytest.raises(RuntimeError, match=".env"):
         Trading212Broker()
+
+
+class LimitedOnce(FakeServer):
+    def __init__(self):
+        super().__init__()
+        self.hit = False
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        if not self.hit and url.endswith("/account/summary"):
+            self.hit = True
+            self.calls.append((method, url, headers, json))
+            return Resp({}, 429)
+        return super().request(method, url, headers, json, timeout)
+
+
+def test_rate_limited_read_is_retried():
+    b = Trading212Broker(key="k", secret="s", session=LimitedOnce(), fx_rate=1.0, instruments={}).connect()
+    assert b.account_id == 123
+
+
+def test_rate_limited_order_is_not_retried():
+    class Limited(FakeServer):
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            if url.endswith("/orders/market"):
+                self.calls.append((method, url, headers, json))
+                return Resp({}, 429)
+            return super().request(method, url, headers, json, timeout)
+    b = Trading212Broker(key="k", secret="s", session=Limited(), fx_rate=1.0, instruments={"ARM": "ARM_US_EQ"}).connect()
+    with pytest.raises(RuntimeError, match="Rate limited"):
+        b.place("ARM", "BUY", 1)
+    assert sum(1 for c in b.session.calls if c[1].endswith("/orders/market")) == 1

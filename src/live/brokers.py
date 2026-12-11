@@ -141,8 +141,16 @@ class Trading212Broker:
         if wait > 0 and self.session is None:  # real calls respect rate limits; tests pass a fake session
             time.sleep(wait)
         s = self.session or requests
-        r = s.request(method, self.base + path, headers={"Authorization": self.auth}, json=body, timeout=30)
-        self._last[key] = time.time()
+        for attempt in range(4):
+            r = s.request(method, self.base + path, headers={"Authorization": self.auth}, json=body, timeout=30)
+            self._last[key] = time.time()
+            # Reads are safe to repeat: wait for the limit to reset and try again. Orders are never repeated.
+            if r.status_code == 429 and method == "GET" and attempt < 3:
+                reset = float(getattr(r, "headers", {}).get("x-ratelimit-reset", 0) or 0)
+                if self.session is None:
+                    time.sleep(min(60, max(1.0, reset - time.time() + 0.5)) if reset else 6)
+                continue
+            break
         if r.status_code == 429:
             raise RuntimeError(f"Rate limited on {path}; try again later")
         if r.status_code >= 400:
