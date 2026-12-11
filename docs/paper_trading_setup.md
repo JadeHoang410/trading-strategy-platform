@@ -1,5 +1,7 @@
 # Paper trading setup on Windows with Trading 212 (about 30 minutes, once)
 
+**Shortcut:** after step 1, put the project folder in Documents and double-click `setup_windows.bat`. It creates a separate Python environment, installs everything, opens Notepad for your key, tests the connection and does a dry run (no orders). Then double-click `schedule_daily.bat` to run the robot every weekday at 22:30. Steps 2-7 below are the same thing by hand.
+
 The robot runs on your laptop once a day after the US market closes (21:00 UK time). It reads prices, finds the strategy's signals and sends market orders to your Trading 212 **Practice** account. Orders sent while the market is closed wait in a queue and fill when it next opens (14:30 UK time).
 
 ## 1. Create a Practice API key (5 min)

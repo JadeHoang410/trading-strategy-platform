@@ -6,3 +6,5 @@ live/ledger.db
 live/KILL_SWITCH
 live/run_log.txt
 live/t212_instruments.json
+.venv/
+live/setup_log.txt
